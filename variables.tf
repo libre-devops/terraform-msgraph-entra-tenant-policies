@@ -96,7 +96,10 @@ so naming one of them leaves the others alone. Null leaves the whole policy as i
 permission_grant_policies_assigned decides user consent: an empty list turns it off,
 ManagePermissionGrantsForSelf.microsoft-user-default-low lets users consent to low-impact
 permissions for apps from verified publishers, and a custom policy from permission_grant_policies
-goes in as ManagePermissionGrantsForSelf.<its id>.
+goes in as ManagePermissionGrantsForSelf.<its id>. Graph keeps in the same list whether team owners
+and chat members may let apps into their own team or chat (ManagePermissionGrantsForOwnedResource).
+Those entries are kept as the tenant has them; keep_team_and_chat_consent false sends your list as it
+is, which removes any of them it does not name.
 DESC
   type = object({
     allow_invites_from                              = optional(string)
@@ -113,6 +116,7 @@ DESC
       allowed_to_read_bitlocker_keys_for_owned_device = optional(bool)
       allowed_to_read_other_users                     = optional(bool)
       permission_grant_policies_assigned              = optional(list(string))
+      keep_team_and_chat_consent                      = optional(bool, true)
     }))
   })
   default = null
@@ -216,7 +220,8 @@ variable "default_app_management_policy" {
 The tenant default app management policy: which credentials applications (application_restrictions)
 and service principals (service_principal_restrictions) may be given, applied to objects created
 after each entry's date. Each entry takes a type, applies_to_apps_created_after (an RFC 3339 time),
-max_lifetime (an ISO 8601 duration, for the lifetime types only) and enabled.
+max_lifetime (an ISO 8601 duration such as P90D or P1Y, for the lifetime types only; Graph keeps it in
+days and refuses weeks) and enabled.
 
 - password_credentials types: passwordAddition (no client secrets), passwordLifetime,
   symmetricKeyAddition, symmetricKeyLifetime and customPasswordAddition.
@@ -274,11 +279,12 @@ variable "permission_grant_policies" {
   description = <<DESC
 Custom permission grant (app consent) policies, keyed by the policy id, which is what
 authorization_policy and admin consent refer to. Each includes and excludes condition sets, keyed by
-a name of your choosing; a permission matches the policy when it matches an include and no exclude.
+a name of your choosing; a permission matches the policy when it matches an include and no exclude. A
+policy takes up to eight includes and excludes in all.
 A condition set takes permission_type (delegated, application or delegatedUserConsentable) and
 narrows by classification (all, low, medium or high), resource application id, permission ids and
 client application ids, tenants and publishers, each "all" or "any" when left out. Graph cannot
-change a condition set, so a changed one is replaced.
+change a condition set, so a policy whose sets change is created again with all of them.
 DESC
   type = map(object({
     display_name = string

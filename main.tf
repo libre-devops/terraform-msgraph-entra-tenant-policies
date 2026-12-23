@@ -14,7 +14,7 @@ resource "terraform_data" "guard" {
 # The authorization policy as it is now, read only when default_user_role_permissions is given, so
 # the settings it does not name keep their values.
 data "msgraph_resource" "authorization_policy" {
-  count = local.default_user_role_permissions_given == null ? 0 : 1
+  count = try(var.authorization_policy.default_user_role_permissions, null) == null ? 0 : 1
 
   url         = "policies/authorizationPolicy"
   api_version = var.api_version
@@ -30,9 +30,10 @@ data "msgraph_resource" "authorization_policy" {
   }
 }
 
-# The tenant's one authorization policy. Only the settings given are sent.
+# The tenant's one authorization policy. Only the settings given are sent. Written after the consent
+# policies, since Graph refuses to assign one that does not exist yet.
 resource "msgraph_update_resource" "authorization_policy" {
-  count = var.authorization_policy == null ? 0 : 1
+  count = length(local.authorization_policy_body) == 0 ? 0 : 1
 
   url                     = "policies/authorizationPolicy"
   api_version             = var.api_version
@@ -53,7 +54,49 @@ resource "msgraph_update_resource" "authorization_policy" {
     update = var.timeouts.update
   }
 
-  depends_on = [terraform_data.guard]
+  depends_on = [terraform_data.guard, msgraph_resource.permission_grant_condition_set_8]
+}
+
+# Graph takes a few seconds to settle a change to this policy, and a second change made at once undoes
+# the first though both are accepted. So the invite setting waits, whenever the rest has changed.
+resource "time_sleep" "authorization_policy_settles" {
+  count = length(local.authorization_policy_body) > 0 && local.guest_invites != null ? 1 : 0
+
+  create_duration = "20s"
+
+  lifecycle {
+    replace_triggered_by = [msgraph_update_resource.authorization_policy]
+  }
+
+  depends_on = [msgraph_update_resource.authorization_policy]
+}
+
+# Who may invite guests, in a request of its own. Sent together with allowedToCreateTenants false,
+# Graph accepts adminsAndGuestInviters and sets adminsGuestInvitersAndAllMembers, which lets every
+# member invite.
+resource "msgraph_update_resource" "guest_invites" {
+  count = local.guest_invites == null ? 0 : 1
+
+  url                     = "policies/authorizationPolicy"
+  api_version             = var.api_version
+  body                    = { allowInvitesFrom = local.guest_invites }
+  update_method           = "PATCH"
+  ignore_missing_property = true
+
+  response_export_values = {
+    allow_invites_from = "allowInvitesFrom"
+  }
+
+  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+
+  timeouts {
+    create = var.timeouts.create
+    delete = var.timeouts.delete
+    read   = var.timeouts.read
+    update = var.timeouts.update
+  }
+
+  depends_on = [terraform_data.guard, time_sleep.authorization_policy_settles]
 }
 
 # The admin consent workflow. Graph takes this policy only whole, with PUT.
@@ -162,7 +205,8 @@ resource "msgraph_update_resource" "cross_tenant_access_default" {
 }
 
 # Partner organisations. A partner is keyed by its tenant id, which Graph returns in the Location
-# header rather than as an id, and which the provider reads from there.
+# header rather than as an id, and which the provider reads from there. Written after the default,
+# since both change the tenant's one cross-tenant access policy.
 resource "msgraph_resource" "cross_tenant_partner" {
   for_each = local.cross_tenant_partner_bodies
 
@@ -186,7 +230,7 @@ resource "msgraph_resource" "cross_tenant_partner" {
     update = var.timeouts.update
   }
 
-  depends_on = [terraform_data.guard]
+  depends_on = [terraform_data.guard, msgraph_update_resource.cross_tenant_access_default]
 }
 
 # Named app management policies, applied to objects below.
@@ -244,74 +288,4 @@ resource "msgraph_resource" "app_management_policy_assignment" {
     read   = var.timeouts.read
     update = var.timeouts.update
   }
-}
-
-# Custom permission grant policies. The id is the key, which consent settings refer to.
-resource "msgraph_resource" "permission_grant_policy" {
-  for_each = var.permission_grant_policies
-
-  url         = "policies/permissionGrantPolicies"
-  api_version = var.api_version
-  body = {
-    id          = each.key
-    displayName = each.value.display_name
-    description = each.value.description
-  }
-  create_method           = "POST"
-  update_method           = "PATCH"
-  ignore_missing_property = true
-
-  response_export_values = {
-    id = "id"
-  }
-
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
-
-  timeouts {
-    create = var.timeouts.create
-    delete = var.timeouts.delete
-    read   = var.timeouts.read
-    update = var.timeouts.update
-  }
-
-  depends_on = [terraform_data.guard]
-}
-
-# Graph cannot change a condition set, only add and remove one, so each one's body is held here and
-# a change replaces the condition set below.
-resource "terraform_data" "condition_set" {
-  for_each = local.condition_set_bodies
-
-  input = each.value
-}
-
-# Each include and exclude of a permission grant policy.
-resource "msgraph_resource" "permission_grant_condition_set" {
-  for_each = local.condition_set_bodies
-
-  url                     = "policies/permissionGrantPolicies/${msgraph_resource.permission_grant_policy[local.condition_sets[each.key].policy].id}/${local.condition_sets[each.key].kind}"
-  api_version             = var.api_version
-  body                    = each.value
-  create_method           = "POST"
-  update_method           = "PATCH"
-  ignore_missing_property = true
-
-  response_export_values = {
-    id = "id"
-  }
-
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
-
-  timeouts {
-    create = var.timeouts.create
-    delete = var.timeouts.delete
-    read   = var.timeouts.read
-    update = var.timeouts.update
-  }
-
-  lifecycle {
-    replace_triggered_by = [terraform_data.condition_set[each.key]]
-  }
-
-  depends_on = [terraform_data.guard]
 }

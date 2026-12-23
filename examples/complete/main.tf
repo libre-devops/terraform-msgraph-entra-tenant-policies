@@ -3,7 +3,8 @@ module "tenant_policies" {
 
   # Common hardening: only admins and guest inviters invite, guests see only their own objects,
   # users cannot create tenants, and users consent only to low-impact permissions for apps from
-  # verified publishers. Microsoft's own advice for each.
+  # verified publishers. Microsoft's own advice for each. What team owners and chat members may let
+  # apps do in their own team or chat is kept as the tenant has it.
   authorization_policy = {
     allow_invites_from                = "adminsAndGuestInviters"
     guest_user_access                 = "restricted"
@@ -13,6 +14,9 @@ module "tenant_policies" {
       permission_grant_policies_assigned = ["ManagePermissionGrantsForSelf.microsoft-user-default-low"]
     }
   }
+
+  # Security defaults kept on, when asked: Entra refuses this in a tenant with conditional access on.
+  security_defaults = var.security_defaults_on ? { enabled = true } : null
 
   # Users ask for what they cannot consent to. On only when a reviewer is given.
   admin_consent_requests = {
@@ -41,11 +45,11 @@ module "tenant_policies" {
     }
   }
 
-  # A consent policy of your own: low-impact Microsoft Graph permissions, for apps from verified
+  # A consent policy of your own: low-impact Microsoft Graph and SharePoint permissions, for apps from verified
   # publishers. Assign it to users as ManagePermissionGrantsForSelf.ldo-verified-low-graph.
   permission_grant_policies = {
     ldo-verified-low-graph = {
-      display_name = "Low-impact Microsoft Graph permissions from verified publishers"
+      display_name = "Low-impact Microsoft Graph and SharePoint permissions from verified publishers"
       description  = "Example from the terraform-msgraph-entra-tenant-policies module."
       includes = {
         graph-low = {
@@ -54,7 +58,26 @@ module "tenant_policies" {
           resource_application                             = "00000003-0000-0000-c000-000000000000"
           client_applications_from_verified_publisher_only = true
         }
+        sharepoint-low = {
+          permission_type                                  = "delegated"
+          permission_classification                        = "low"
+          resource_application                             = "00000003-0000-0ff1-ce00-000000000000"
+          client_applications_from_verified_publisher_only = true
+        }
       }
+      # Never a permission classed as high impact, whatever an include allows.
+      excludes = {
+        high = { permission_type = "delegated", permission_classification = "high" }
+      }
+    }
+  }
+
+  # The tenant default for every application, when a date is given: no client secrets on applications
+  # created after it. A date to come changes nothing yet.
+  default_app_management_policy = var.no_client_secrets_after == null ? null : {
+    enabled = true
+    application_restrictions = {
+      password_credentials = [{ type = "passwordAddition", applies_to_apps_created_after = var.no_client_secrets_after }]
     }
   }
 

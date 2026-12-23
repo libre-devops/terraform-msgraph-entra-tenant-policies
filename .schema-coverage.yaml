@@ -31,3 +31,13 @@ exclusions:
     reason: Updating these items takes no query parameters.
   - path: msgraph_resource.delete_query_parameters
     reason: Deleting these items takes no query parameters.
+  - path: msgraph_resource_action.headers
+    reason: The include added on destroy needs no headers.
+  - path: msgraph_resource_action.query_parameters
+    reason: Adding an include takes no query parameters.
+  - path: msgraph_resource_action.response_export_values
+    reason: The action runs as its policy is destroyed, so nothing is left to read its output.
+  - path: time_sleep.destroy_duration
+    reason: The wait separates two writes; destroying writes neither.
+  - path: time_sleep.triggers
+    reason: The wait is replaced with the policy it follows, through replace_triggered_by.

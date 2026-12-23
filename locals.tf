@@ -1,6 +1,6 @@
 locals {
   guid_pattern     = "^[0-9a-fA-F]{8}-([0-9a-fA-F]{4}-){3}[0-9a-fA-F]{12}$"
-  duration_pattern = "^P(\\d+Y)?(\\d+M)?(\\d+W)?(\\d+D)?(T(\\d+H)?(\\d+M)?(\\d+(\\.\\d+)?S)?)?$"
+  duration_pattern = "^P(\\d+Y)?(\\d+M)?(\\d+D)?(T(\\d+H)?(\\d+M)?(\\d+(\\.\\d+)?S)?)?$"
 
   # Role template ids Graph takes for guest access, from Microsoft's authorizationPolicy reference.
   guest_role_ids = {
@@ -8,6 +8,9 @@ locals {
     limited         = "10dae51f-b6af-4016-8d66-8c2a99b929b3"
     restricted      = "2af84b1e-32c8-42b7-82bc-daa82404023b"
   }
+
+  # No application has this id, so a consent condition naming only it allows nothing.
+  no_application_id = "00000000-0000-0000-0000-000000000001"
 
   password_restriction_types = ["passwordAddition", "passwordLifetime", "symmetricKeyAddition", "symmetricKeyLifetime", "customPasswordAddition"]
   key_restriction_types      = ["asymmetricKeyLifetime"]
@@ -26,6 +29,19 @@ locals {
   # Authorization policy. default_user_role_permissions is laid over what the tenant has now, read
   # in main.tf, so a setting not named keeps its value.
   # ---------------------------------------------------------------------------------------------
+  user_consent_given = try(var.authorization_policy.default_user_role_permissions.permission_grant_policies_assigned, null)
+  user_consent_now   = try(tolist(data.msgraph_resource.authorization_policy[0].output.default_user_role_permissions.permissionGrantPoliciesAssigned), [])
+  user_consent_wanted = local.user_consent_given == null ? null : distinct(concat(
+    local.user_consent_given,
+    [for p in local.user_consent_now : p if var.authorization_policy.default_user_role_permissions.keep_team_and_chat_consent && startswith(lower(p), "managepermissiongrantsforownedresource.")],
+  ))
+
+  # Graph returns this list in an order of its own, so when the tenant already has these policies
+  # they are sent in the order it gave, and the plan stays clean.
+  user_consent = local.user_consent_wanted == null ? null : (
+    toset([for p in local.user_consent_wanted : lower(p)]) == toset([for p in local.user_consent_now : lower(p)]) ? local.user_consent_now : sort(local.user_consent_wanted)
+  )
+
   default_user_role_permissions_given = try(var.authorization_policy.default_user_role_permissions, null) == null ? null : {
     for k, v in {
       allowedToCreateApps                      = try(var.authorization_policy.default_user_role_permissions.allowed_to_create_apps, null)
@@ -33,13 +49,13 @@ locals {
       allowedToCreateTenants                   = try(var.authorization_policy.default_user_role_permissions.allowed_to_create_tenants, null)
       allowedToReadBitlockerKeysForOwnedDevice = try(var.authorization_policy.default_user_role_permissions.allowed_to_read_bitlocker_keys_for_owned_device, null)
       allowedToReadOtherUsers                  = try(var.authorization_policy.default_user_role_permissions.allowed_to_read_other_users, null)
-      permissionGrantPoliciesAssigned          = try(var.authorization_policy.default_user_role_permissions.permission_grant_policies_assigned, null)
+      permissionGrantPoliciesAssigned          = local.user_consent
     } : k => v if v != null
   }
 
-  authorization_policy_body = var.authorization_policy == null ? null : {
+  # Who may invite guests is not here: it goes in a request of its own (main.tf says why).
+  authorization_policy_body = {
     for k, v in {
-      allowInvitesFrom                          = try(var.authorization_policy.allow_invites_from, null)
       allowEmailVerifiedUsersToJoinOrganization = try(var.authorization_policy.allow_email_verified_users_to_join_organization, null)
       allowedToSignUpEmailBasedSubscriptions    = try(var.authorization_policy.allowed_to_sign_up_email_based_subscriptions, null)
       allowedToUseSSPR                          = try(var.authorization_policy.allowed_to_use_sspr, null)
@@ -53,12 +69,14 @@ locals {
     } : k => v if v != null
   }
 
+  guest_invites = try(var.authorization_policy.allow_invites_from, null)
+
   admin_consent_body = var.admin_consent_requests == null ? null : {
     isEnabled             = var.admin_consent_requests.enabled
     notifyReviewers       = var.admin_consent_requests.notify_reviewers
     remindersEnabled      = var.admin_consent_requests.reminders
     requestDurationInDays = var.admin_consent_requests.request_duration_in_days
-    reviewers             = [for id in var.admin_consent_requests.reviewer_user_ids : { query = "/users/${id}", queryType = "MicrosoftGraph" }]
+    reviewers             = [for id in var.admin_consent_requests.reviewer_user_ids : { query = "/v1.0/users/${lower(id)}", queryType = "MicrosoftGraph" }]
   }
 
   # ---------------------------------------------------------------------------------------------
@@ -81,11 +99,24 @@ locals {
       [for c in r.key_credentials : "${where}: key_credentials type ${c.type} is not one of ${join(", ", local.key_restriction_types)}." if !contains(local.key_restriction_types, c.type)],
       [for c in concat(r.password_credentials, r.key_credentials) : "${where}: ${c.type} limits a lifetime, so it needs a max_lifetime." if contains(local.lifetime_restriction_types, c.type) && c.max_lifetime == null],
       [for c in concat(r.password_credentials, r.key_credentials) : "${where}: ${c.type} takes no max_lifetime; only the lifetime types do." if !contains(local.lifetime_restriction_types, c.type) && c.max_lifetime != null],
-      [for c in concat(r.password_credentials, r.key_credentials) : "${where}: max_lifetime ${coalesce(c.max_lifetime, "-")} is not an ISO 8601 duration, such as P90D." if c.max_lifetime != null && !(can(regex(local.duration_pattern, coalesce(c.max_lifetime, "-"))) && !contains(["P", "PT"], coalesce(c.max_lifetime, "-")) && !endswith(coalesce(c.max_lifetime, "-"), "T"))],
+      [for c in concat(r.password_credentials, r.key_credentials) : "${where}: max_lifetime ${coalesce(c.max_lifetime, "-")} is not an ISO 8601 duration Graph takes, such as P90D or P1Y; it refuses weeks." if c.max_lifetime != null && !(can(regex(local.duration_pattern, coalesce(c.max_lifetime, "-"))) && !contains(["P", "PT"], coalesce(c.max_lifetime, "-")) && !endswith(coalesce(c.max_lifetime, "-"), "T"))],
       [for c in concat(r.password_credentials, r.key_credentials) : "${where}: applies_to_apps_created_after ${c.applies_to_apps_created_after} is not an RFC 3339 time, such as 2026-01-01T00:00:00Z." if !can(formatdate("YYYY", c.applies_to_apps_created_after))],
       [for t in distinct([for c in concat(r.password_credentials, r.key_credentials) : c.type]) : "${where}: ${t} is listed more than once; Graph takes each type once." if length([for c in concat(r.password_credentials, r.key_credentials) : c if c.type == t]) > 1],
     )
   ])
+
+  # Graph keeps a lifetime in days, a year as 365 and a month as 30, so it is sent that way: P1Y sent as
+  # given would come back as P365D and show as a change.
+  lifetime_parts = {
+    for l in distinct([for c in flatten([for r in local.restriction_sets : concat(r.password_credentials, r.key_credentials)]) : c.max_lifetime if c.max_lifetime != null]) :
+    l => try(regex("^P(?:(\\d+)Y)?(?:(\\d+)M)?(?:(\\d+)D)?(T.+)?$", l), null)
+  }
+  lifetimes = {
+    for l, p in local.lifetime_parts : l => p == null ? l : format("P%s%s",
+      p[0] == null && p[1] == null && p[2] == null ? "" : "${365 * coalesce(p[0], 0) + 30 * coalesce(p[1], 0) + coalesce(p[2], 0)}D",
+      p[3] == null ? "" : p[3],
+    )
+  }
 
   restriction_bodies = {
     for where, r in local.restriction_sets : where => {
@@ -93,7 +124,7 @@ locals {
         for c in r.password_credentials : {
           for k, v in {
             restrictionType                     = c.type
-            maxLifetime                         = c.max_lifetime
+            maxLifetime                         = c.max_lifetime == null ? null : local.lifetimes[c.max_lifetime]
             restrictForAppsCreatedAfterDateTime = c.applies_to_apps_created_after
             state                               = c.enabled ? "enabled" : "disabled"
           } : k => v if v != null
@@ -103,7 +134,7 @@ locals {
         for c in r.key_credentials : {
           for k, v in {
             restrictionType                     = c.type
-            maxLifetime                         = c.max_lifetime
+            maxLifetime                         = c.max_lifetime == null ? null : local.lifetimes[c.max_lifetime]
             restrictForAppsCreatedAfterDateTime = c.applies_to_apps_created_after
             state                               = c.enabled ? "enabled" : "disabled"
           } : k => v if v != null
@@ -218,6 +249,18 @@ locals {
     ]...
   )
 
+  # The condition sets of each policy in the order they are written: the includes, then the excludes.
+  condition_set_turns = {
+    for k, p in var.permission_grant_policies : k => [
+      for key in concat([for n in keys(p.includes) : "${k}|includes|${n}"], [for n in keys(p.excludes) : "${k}|excludes|${n}"]) :
+      { kind = local.condition_sets[key].kind, body = local.condition_set_bodies[key] }
+    ]
+  }
+
+  condition_count_problems = [
+    for k, t in local.condition_set_turns : "permission_grant_policies[\"${k}\"]: ${length(t)} includes and excludes; the module writes up to 8 for a policy. Split it into two policies: users can be assigned both." if length(t) > 8
+  ]
+
   condition_problems = flatten([
     for key, s in local.condition_sets : concat(
       contains(["delegated", "application", "delegatedUserConsentable"], s.condition.permission_type) ? [] : ["permission_grant_policies[\"${s.policy}\"].${s.kind}[\"${s.name}\"]: permission_type ${s.condition.permission_type} must be delegated, application or delegatedUserConsentable."],
@@ -248,5 +291,5 @@ locals {
     }
   }
 
-  violations = concat(local.restriction_problems, local.assignment_problems, local.b2b_problems, local.condition_problems)
+  violations = concat(local.restriction_problems, local.assignment_problems, local.b2b_problems, local.condition_problems, local.condition_count_problems)
 }

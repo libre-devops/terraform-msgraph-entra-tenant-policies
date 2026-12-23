@@ -10,7 +10,7 @@ output "app_management_policy_ids" {
 
 output "authorization_policy" {
   description = "The authorization policy settings sent, in Graph's names. Null when the module does not manage it."
-  value       = local.authorization_policy_body
+  value       = var.authorization_policy == null ? null : merge(local.authorization_policy_body, local.guest_invites == null ? {} : { allowInvitesFrom = local.guest_invites })
 }
 
 output "cross_tenant_partners" {

@@ -81,7 +81,10 @@ module "tenant_policies" {
 User consent is `default_user_role_permissions.permission_grant_policies_assigned`: an empty list
 turns it off, `ManagePermissionGrantsForSelf.microsoft-user-default-low` allows low-impact
 permissions for apps from verified publishers, and a policy of your own from
-`permission_grant_policies` goes in as `ManagePermissionGrantsForSelf.<its id>`.
+`permission_grant_policies` goes in as `ManagePermissionGrantsForSelf.<its id>`. The same list in
+Graph holds what team owners and chat members may let apps do in their own team or chat. The module
+keeps those entries as the tenant has them; set `keep_team_and_chat_consent = false` to send your
+list as it is.
 
 ## Left out means left alone
 
@@ -104,8 +107,8 @@ All problems in the inputs are reported together, each naming where it was given
   applications, `AllUsers` or `AllApplications` beside anything else, and a target that is not an id
 - a partner not keyed by its tenant id
 - a consent policy id starting with `microsoft-` (kept for Microsoft's own), a policy with no
-  include, and a condition set with an unknown permission type or classification, or ids of the
-  wrong kind
+  include or with more than eight includes and excludes, and a condition set with an unknown
+  permission type or classification, or ids of the wrong kind
 
 It warns, without failing, when users may consent to any app (the legacy policy) or to risky apps,
 when users cannot read other users (Microsoft says not to), and when the default app management
@@ -123,18 +126,41 @@ policy has restrictions but is disabled.
   make it inherit, replace the partner with `-replace`.
 - **Security defaults and conditional access do not mix.** Entra will not turn security defaults on
   while conditional access policies are enabled.
-- **Not yet applied to a real tenant.** The plan-time tests prove what the module sends; they cannot
-  prove what Graph accepts. Run the minimal example against a test tenant first, and open an issue
-  with anything Graph refuses.
-- **Permissions:** Microsoft Graph's `Policy.ReadWrite.Authorization` (authorization policy),
-  `Policy.ReadWrite.ConsentRequest` (admin consent), `Policy.Read.All` with
-  `Policy.ReadWrite.ConditionalAccess` (security defaults, as Microsoft's reference lists them),
+- **A changed consent policy is created again.** Graph cannot change an include or exclude, so the
+  policy is deleted and created with all of them, one after another, at about ten seconds each. Users
+  it is assigned to keep the assignment, and can consent to less until it is complete.
+- **Changing the default app management policy takes over Microsoft's identifier URI rule.** The rule
+  stays on, but Graph marks it as set by your tenant (`isStateSetByMicrosoft` turns false), so a later
+  change by Microsoft no longer reaches it. To hand it back, run:
+
+  ```bash
+  az rest --method patch --url https://graph.microsoft.com/v1.0/policies/defaultAppManagementPolicy \
+    --body '{"applicationRestrictions":{"identifierUris":{"uriAdditionWithoutUniqueTenantIdentifier":null}}}'
+  ```
+
+- **Give changes a few seconds.** Graph can return the old authorization policy for several seconds
+  after a change, so a plan run at once may show a difference that is gone on the next.
+- **Permissions:** Microsoft Graph's `Policy.Read.All`, and for the policies you manage
+  `Policy.ReadWrite.Authorization` (authorization policy), `Policy.ReadWrite.ConsentRequest` (admin
+  consent), `Policy.ReadWrite.SecurityDefaults` (security defaults),
   `Policy.ReadWrite.ApplicationConfiguration` (app management policies, with
   `Application.ReadWrite.All` to link one to an object), `Policy.ReadWrite.CrossTenantAccess`
-  (cross-tenant access) and `Policy.ReadWrite.PermissionGrant` (consent policies). Each is needed
-  only for the policies you manage.
+  (cross-tenant access) and `Policy.ReadWrite.PermissionGrant` (consent policies).
 - **Changes in the admin center are overwritten.** The next plan shows a change made by hand to a
   setting the module writes, and the apply undoes it.
+
+## Faults in the Graph API
+
+Found on a live tenant in December 2026. The module works round all of them.
+
+| What Graph does | What you see | What the module does |
+| --------------- | ------------ | -------------------- |
+| Sets `adminsGuestInvitersAndAllMembers` when `adminsAndGuestInviters` arrives in the same request as `allowedToCreateTenants` false | 204, and every member can invite guests | Sends the invite setting in a request of its own |
+| Lets a second change to the authorization policy undo one made just before it | Both answer 204, and the first is lost | Waits 20 seconds between the two |
+| Loses includes and excludes added to one policy in quick succession | Each answers 201, and as few as one is kept | Writes them in turn, waiting until each can be read |
+| Will not delete a consent policy's last include | 400, `should contain an Includes PermissionGrantConditionSet` | On destroy, adds an include that matches no application, then deletes the real ones |
+| Returns the user consent list in more than one order | A change on some plans | Compares it by content |
+| Rewrites a lifetime in days, and a reviewer's address with `/v1.0` | A change on every plan | Sends both as Graph keeps them |
 
 ## Examples
 

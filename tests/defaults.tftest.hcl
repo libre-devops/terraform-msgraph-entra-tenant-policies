@@ -3,6 +3,7 @@
 # the inputs fails the plan with a message naming where it was given.
 
 mock_provider "msgraph" {}
+mock_provider "time" {}
 
 override_data {
   target = data.msgraph_resource.authorization_policy
@@ -47,7 +48,7 @@ run "authorization_policy_sends_only_what_is_given" {
   }
 
   assert {
-    condition     = msgraph_update_resource.authorization_policy[0].body == { allowInvitesFrom = "adminsAndGuestInviters", guestUserRoleId = "2af84b1e-32c8-42b7-82bc-daa82404023b", blockMsolPowerShell = true }
+    condition     = msgraph_update_resource.authorization_policy[0].body == { guestUserRoleId = "2af84b1e-32c8-42b7-82bc-daa82404023b", blockMsolPowerShell = true }
     error_message = "Only the settings given should be sent, with guest access as its role id."
   }
 
@@ -77,6 +78,123 @@ run "default_user_permissions_keep_the_rest" {
   assert {
     condition     = msgraph_update_resource.authorization_policy[0].body.defaultUserRolePermissions.allowedToCreateTenants == true && msgraph_update_resource.authorization_policy[0].body.defaultUserRolePermissions.allowedToReadOtherUsers == true
     error_message = "The permissions not given should be sent as the tenant has them."
+  }
+}
+
+run "guest_invites_go_in_their_own_request" {
+  command = plan
+
+  variables {
+    authorization_policy = {
+      allow_invites_from            = "adminsAndGuestInviters"
+      default_user_role_permissions = { allowed_to_create_tenants = false }
+    }
+  }
+
+  assert {
+    condition     = msgraph_update_resource.guest_invites[0].body == { allowInvitesFrom = "adminsAndGuestInviters" } && !can(msgraph_update_resource.authorization_policy[0].body.allowInvitesFrom)
+    error_message = "Sent with allowedToCreateTenants false, Graph would let every member invite, so the invite setting should go alone."
+  }
+
+  assert {
+    condition     = length(time_sleep.authorization_policy_settles) == 1 && time_sleep.authorization_policy_settles[0].create_duration == "20s"
+    error_message = "The invite setting should wait for the rest of the policy to settle, or it undoes that change."
+  }
+
+  assert {
+    condition     = output.authorization_policy.allowInvitesFrom == "adminsAndGuestInviters" && output.authorization_policy.defaultUserRolePermissions.allowedToCreateTenants == false
+    error_message = "The output should report both requests as one policy."
+  }
+}
+
+run "guest_invites_alone_do_not_wait" {
+  command = plan
+
+  variables {
+    authorization_policy = { allow_invites_from = "none" }
+  }
+
+  assert {
+    condition     = length(msgraph_update_resource.guest_invites) == 1 && length(msgraph_update_resource.authorization_policy) + length(time_sleep.authorization_policy_settles) == 0
+    error_message = "With only the invite setting given, one request should be sent, with nothing to wait for."
+  }
+}
+
+run "team_and_chat_consent_is_kept" {
+  command = plan
+
+  override_data {
+    target = data.msgraph_resource.authorization_policy
+    values = {
+      output = { default_user_role_permissions = { permissionGrantPoliciesAssigned = [
+        "ManagePermissionGrantsForSelf.microsoft-user-default-recommended",
+        "ManagePermissionGrantsForOwnedResource.microsoft-dynamically-managed-permissions-for-team",
+        "ManagePermissionGrantsForOwnedResource.microsoft-dynamically-managed-permissions-for-chat",
+      ] } }
+    }
+  }
+
+  variables {
+    authorization_policy = {
+      default_user_role_permissions = { permission_grant_policies_assigned = ["ManagePermissionGrantsForSelf.microsoft-user-default-low"] }
+    }
+  }
+
+  assert {
+    condition = msgraph_update_resource.authorization_policy[0].body.defaultUserRolePermissions.permissionGrantPoliciesAssigned == tolist([
+      "ManagePermissionGrantsForOwnedResource.microsoft-dynamically-managed-permissions-for-chat",
+      "ManagePermissionGrantsForOwnedResource.microsoft-dynamically-managed-permissions-for-team",
+      "ManagePermissionGrantsForSelf.microsoft-user-default-low",
+    ])
+    error_message = "Changing what users may consent to should keep what team owners and chat members may consent to."
+  }
+}
+
+run "team_and_chat_consent_can_be_replaced" {
+  command = plan
+
+  override_data {
+    target = data.msgraph_resource.authorization_policy
+    values = {
+      output = { default_user_role_permissions = { permissionGrantPoliciesAssigned = ["ManagePermissionGrantsForOwnedResource.microsoft-dynamically-managed-permissions-for-team"] } }
+    }
+  }
+
+  variables {
+    authorization_policy = {
+      default_user_role_permissions = { permission_grant_policies_assigned = [], keep_team_and_chat_consent = false }
+    }
+  }
+
+  assert {
+    condition     = length(msgraph_update_resource.authorization_policy[0].body.defaultUserRolePermissions.permissionGrantPoliciesAssigned) == 0
+    error_message = "With keep_team_and_chat_consent false, the list given should be sent as it is."
+  }
+}
+
+run "user_consent_follows_the_order_graph_gives" {
+  command = plan
+
+  override_data {
+    target = data.msgraph_resource.authorization_policy
+    values = {
+      output = { default_user_role_permissions = { permissionGrantPoliciesAssigned = [
+        "ManagePermissionGrantsForSelf.microsoft-user-default-low",
+        "ManagePermissionGrantsForOwnedResource.microsoft-dynamically-managed-permissions-for-team",
+        "ManagePermissionGrantsForOwnedResource.microsoft-dynamically-managed-permissions-for-chat",
+      ] } }
+    }
+  }
+
+  variables {
+    authorization_policy = {
+      default_user_role_permissions = { permission_grant_policies_assigned = ["ManagePermissionGrantsForSelf.microsoft-user-default-low"] }
+    }
+  }
+
+  assert {
+    condition     = msgraph_update_resource.authorization_policy[0].body.defaultUserRolePermissions.permissionGrantPoliciesAssigned[0] == "ManagePermissionGrantsForSelf.microsoft-user-default-low" && endswith(msgraph_update_resource.authorization_policy[0].body.defaultUserRolePermissions.permissionGrantPoliciesAssigned[2], "for-chat")
+    error_message = "The same policies in another order are not a change, so they should be sent in the order Graph gave."
   }
 }
 
@@ -142,7 +260,7 @@ run "admin_consent_is_written_whole" {
       notifyReviewers       = true
       remindersEnabled      = true
       requestDurationInDays = 14
-      reviewers             = [{ query = "/users/11111111-1111-1111-1111-111111111111", queryType = "MicrosoftGraph" }]
+      reviewers             = [{ query = "/v1.0/users/11111111-1111-1111-1111-111111111111", queryType = "MicrosoftGraph" }]
     }
     error_message = "Every field should be sent, reviewers as user queries."
   }
@@ -463,13 +581,133 @@ run "permission_grant_policy_and_condition_sets" {
   }
 
   assert {
-    condition     = msgraph_resource.permission_grant_condition_set["verified-low-graph|includes|graph-low"].body.permissionClassification == "low" && msgraph_resource.permission_grant_condition_set["verified-low-graph|includes|graph-low"].body.clientApplicationIds == tolist(["all"])
+    condition     = msgraph_resource.permission_grant_condition_set_1["verified-low-graph"].body.permissionClassification == "low" && msgraph_resource.permission_grant_condition_set_1["verified-low-graph"].body.clientApplicationIds == tolist(["all"])
     error_message = "An include should be sent with the unset conditions as all."
   }
 
   assert {
-    condition     = msgraph_resource.permission_grant_condition_set["verified-low-graph|excludes|one-tenant"].body.resourceApplication == "any"
+    condition     = msgraph_resource.permission_grant_condition_set_2["verified-low-graph"].body.resourceApplication == "any"
     error_message = "An exclude should be sent with resource_application any when unset."
+  }
+}
+
+run "condition_sets_are_written_in_turn" {
+  command = plan
+
+  variables {
+    permission_grant_policies = {
+      several = {
+        display_name = "Several"
+        includes     = { b = { permission_type = "delegated", permission_classification = "medium" }, a = { permission_type = "delegated", permission_classification = "low" } }
+        excludes     = { z = { permission_type = "delegated", permission_classification = "high" } }
+      }
+      single = { display_name = "Single", includes = { a = { permission_type = "delegated" } } }
+    }
+  }
+
+  assert {
+    condition = [
+      for s in [msgraph_resource.permission_grant_condition_set_1["several"], msgraph_resource.permission_grant_condition_set_2["several"], msgraph_resource.permission_grant_condition_set_3["several"]] :
+      "${basename(s.url)} ${s.body.permissionClassification}"
+    ] == ["includes low", "includes medium", "excludes high"]
+    error_message = "Sets written to one policy at once overwrite each other, so each should have its turn: the includes, then the excludes."
+  }
+
+  assert {
+    condition     = keys(msgraph_resource.permission_grant_condition_set_1) == ["several", "single"] && keys(msgraph_resource.permission_grant_condition_set_2) == ["several"] && length(msgraph_resource.permission_grant_condition_set_4) == 0
+    error_message = "A policy should take only the turns it has sets for."
+  }
+}
+
+run "eight_condition_sets_fit" {
+  command = plan
+
+  variables {
+    permission_grant_policies = {
+      eight = { display_name = "Eight", includes = { for n in range(8) : "i${n}" => { permission_type = "delegated", client_application_ids = ["00000000-0000-0000-0000-00000000000${n}"] } } }
+    }
+  }
+
+  assert {
+    condition     = msgraph_resource.permission_grant_condition_set_8["eight"].body.clientApplicationIds == tolist(["00000000-0000-0000-0000-000000000007"])
+    error_message = "The eighth set should be written."
+  }
+}
+
+run "nine_condition_sets_are_refused" {
+  command = plan
+
+  variables {
+    permission_grant_policies = {
+      nine = { display_name = "Nine", includes = { for n in range(9) : "i${n}" => { permission_type = "delegated", client_application_ids = ["00000000-0000-0000-0000-00000000000${n}"] } } }
+    }
+  }
+
+  assert {
+    condition     = length(local.condition_count_problems) == 1 && strcontains(local.condition_count_problems[0], "9 includes and excludes")
+    error_message = "A ninth set has no turn, so the plan should refuse it rather than leave it out."
+  }
+
+  expect_failures = [terraform_data.guard]
+}
+
+run "lifetimes_are_sent_as_graph_keeps_them" {
+  command = plan
+
+  variables {
+    app_management_policies = {
+      p = { display_name = "P", description = "P", restrictions = { key_credentials = [{ type = "asymmetricKeyLifetime", max_lifetime = "P1Y", applies_to_apps_created_after = "2026-01-01T00:00:00Z" }], password_credentials = [{ type = "passwordLifetime", max_lifetime = "P1Y6M10D", applies_to_apps_created_after = "2026-01-01T00:00:00Z" }, { type = "symmetricKeyLifetime", max_lifetime = "P1DT12H", applies_to_apps_created_after = "2026-01-01T00:00:00Z" }] } }
+    }
+  }
+
+  assert {
+    condition = concat(
+      [for c in msgraph_resource.app_management_policy["p"].body.restrictions.keyCredentials : c.maxLifetime],
+      [for c in msgraph_resource.app_management_policy["p"].body.restrictions.passwordCredentials : c.maxLifetime],
+    ) == ["P365D", "P555D", "P1DT12H"]
+    error_message = "Graph keeps lifetimes in days, so they should be sent in days, or every plan shows a change."
+  }
+}
+
+run "lifetimes_in_weeks_are_refused" {
+  command = plan
+
+  variables {
+    app_management_policies = {
+      p = { display_name = "P", description = "P", restrictions = { key_credentials = [{ type = "asymmetricKeyLifetime", max_lifetime = "P2W", applies_to_apps_created_after = "2026-01-01T00:00:00Z" }] } }
+    }
+  }
+
+  assert {
+    condition     = length(local.restriction_problems) == 1
+    error_message = "Graph refuses weeks, so the plan should."
+  }
+
+  expect_failures = [terraform_data.guard]
+}
+
+run "a_consent_policy_can_be_destroyed" {
+  command = plan
+
+  variables {
+    permission_grant_policies = {
+      one-include = { display_name = "One include", includes = { low = { permission_type = "delegated", permission_classification = "low" } } }
+    }
+  }
+
+  assert {
+    condition     = msgraph_resource_action.permission_grant_policy_destroy["one-include"].when == "destroy" && msgraph_resource_action.permission_grant_policy_destroy["one-include"].method == "POST" && msgraph_resource_action.permission_grant_policy_destroy["one-include"].action == "includes"
+    error_message = "An include should be added on destroy, since Graph will not delete a policy's last one."
+  }
+
+  assert {
+    condition     = msgraph_resource_action.permission_grant_policy_destroy["one-include"].body.clientApplicationIds == ["00000000-0000-0000-0000-000000000001"]
+    error_message = "The include added on destroy should match no application."
+  }
+
+  assert {
+    condition     = contains(msgraph_resource.permission_grant_condition_set_1["one-include"].retry.error_message_regex, "should contain an Includes PermissionGrantConditionSet")
+    error_message = "Deleting an include should wait for the one that replaces it."
   }
 }
 
