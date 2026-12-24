@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Plan and apply the example
-        uses: libre-devops/terraform-azure@6abf8687f8c35f5cdf58b6bece85f89bae6119cb # v1.0.1
+        uses: libre-devops/terraform-azure@ff5486222197655c028c9398ac763d4ae592d8ca # v1.1.0
         with:
           terraform-code-location: examples
           terraform-stack-to-run-json: '["${{ inputs.stack }}"]'

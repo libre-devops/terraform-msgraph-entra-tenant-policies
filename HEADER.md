@@ -169,6 +169,30 @@ Found on a live tenant in December 2026. The module works round all of them.
 - [`examples/complete`](./examples/complete) - every policy a shared test tenant can take safely,
   with an optional consent reviewer, partner and applications.
 
+## Terraform policy
+
+[`policies`](./policies) holds [Terraform policies](https://developer.hashicorp.com/terraform/policy) for
+the resources this module manages. In an HCP Terraform or Terraform Enterprise policy set they check
+every plan, whichever module or resource block a resource comes from.
+
+| Policy | Resource | What it asks for |
+|--------|----------|------------------|
+| `entra_no_consent_to_risky_apps` | `msgraph_update_resource` | Set `allowUserConsentForRiskyApps` to false, so that users cannot give an app that Entra marks as risky access to their data. |
+| `entra_no_legacy_user_consent` | `msgraph_update_resource` | Replace microsoft-user-default-legacy in `permissionGrantPoliciesAssigned` with microsoft-user-default-low, or take it out, so that users cannot let any app into their data. |
+| `entra_guest_invites_limited` | `msgraph_update_resource` | Set `allowInvitesFrom` to `adminsAndGuestInviters` or none, so that only people given the task can let guests in. Ignore this if every member is meant to invite guests. |
+| `entra_guests_see_less_than_members` | `msgraph_update_resource` | Set `guestUserRoleId` to the Restricted Guest User or Guest User role (`guest_user_access` restricted or limited in the Libre DevOps module), so that guests cannot read the directory as members do. |
+| `entra_users_cannot_create_tenants` | `msgraph_update_resource` | Set `allowedToCreateTenants` to false, so that users cannot start tenants that nobody looks after. People with the Tenant Creator role still can. |
+| `entra_security_defaults_on` | `msgraph_update_resource` | Set `isEnabled` to true, so that the tenant asks for MFA and blocks legacy authentication. Ignore this if Conditional Access policies do that instead, because the two cannot run together. |
+| `entra_app_restrictions_enforced` | `msgraph_update_resource` | Set `isEnabled` to true, because the restrictions on app credentials are kept but not enforced while the policy is off. |
+| `entra_no_trust_in_every_tenant` | `msgraph_update_resource` | Set `isMfaAccepted`, `isCompliantDeviceAccepted` and `isHybridAzureADJoinedDeviceAccepted` to false in the default `inboundTrust`, so that you do not take every other tenant's word for them. Trust the partners you know one by one. |
+
+They warn and never stop a run, and the module works the same without them. To use them, copy the
+folder at a release tag into the repository behind your policy set, and raise `enforcement_level` on
+the ones that should stop a run. They need Terraform 1.17 or later. `just policy` checks them with
+[`tfpolicy`](https://developer.hashicorp.com/terraform/policy/install), and the
+[Terraform policy standards](https://libredevops.org/docs/documents/terraform-policy-standards) say how
+they are written.
+
 ## Developing
 
 Local work needs **PowerShell 7+** and **[`just`](https://github.com/casey/just)**, because the recipes
@@ -179,7 +203,8 @@ just with `brew install just`, or `uv tool add rust-just` then `uv run just <rec
 Run `just` to list recipes: `just update-ldo-pwsh` (install or force-update LibreDevOpsHelpers from
 PSGallery), `just validate`, `just scan` (Trivy only), `just pwsh-analyze` (PSScriptAnalyzer only),
 `just schema-coverage` (every provider argument and block exposed; needs uv), `just plan`,
-`just apply`, `just destroy`, `just e2e`, `just test`, and `just docs`. Releasing is also `just`:
+`just apply`, `just destroy`, `just e2e`, `just test`, `just policy` (the Terraform policies and
+their tests; needs tfpolicy), and `just docs`. Releasing is also `just`:
 `just increment-release [patch|minor|major]` bumps, tags, and publishes a GitHub release, and the
 Terraform Registry picks up the tag.
 
