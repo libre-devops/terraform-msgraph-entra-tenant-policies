@@ -23,7 +23,7 @@ data "msgraph_resource" "authorization_policy" {
     default_user_role_permissions = "defaultUserRolePermissions"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     read = var.timeouts.read
@@ -45,7 +45,7 @@ resource "msgraph_update_resource" "authorization_policy" {
     id = "id"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     create = var.timeouts.create
@@ -87,7 +87,7 @@ resource "msgraph_update_resource" "guest_invites" {
     allow_invites_from = "allowInvitesFrom"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     create = var.timeouts.create
@@ -113,7 +113,7 @@ resource "msgraph_update_resource" "admin_consent_requests" {
     is_enabled = "isEnabled"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     create = var.timeouts.create
@@ -139,7 +139,7 @@ resource "msgraph_update_resource" "security_defaults" {
     is_enabled = "isEnabled"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     create = var.timeouts.create
@@ -166,7 +166,7 @@ resource "msgraph_update_resource" "default_app_management_policy" {
     id = "id"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     create = var.timeouts.create
@@ -192,7 +192,7 @@ resource "msgraph_update_resource" "cross_tenant_access_default" {
     is_service_default = "isServiceDefault"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     create = var.timeouts.create
@@ -221,7 +221,7 @@ resource "msgraph_resource" "cross_tenant_partner" {
     tenant_id = "tenantId"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     create = var.timeouts.create
@@ -253,7 +253,7 @@ resource "msgraph_resource" "app_management_policy" {
     id = "id"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     create = var.timeouts.create
@@ -280,7 +280,7 @@ resource "msgraph_resource" "app_management_policy_assignment" {
   ignore_missing_property = true
   response_export_values  = {}
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     create = var.timeouts.create

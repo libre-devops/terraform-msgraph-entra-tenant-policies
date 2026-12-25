@@ -30,7 +30,7 @@ resource "msgraph_resource" "permission_grant_policy" {
     id = "id"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     create = var.timeouts.create
@@ -62,7 +62,7 @@ resource "msgraph_resource" "permission_grant_condition_set_1" {
   }
 
   retry = {
-    error_message_regex = concat(coalesce(var.retry_error_message_regex, []), ["should contain an Includes PermissionGrantConditionSet"])
+    error_message_regex = concat(local.retry_expressions, ["should contain an Includes PermissionGrantConditionSet"])
   }
 
   timeouts {
@@ -97,7 +97,7 @@ resource "msgraph_resource_action" "permission_grant_policy_destroy" {
     clientApplicationsFromVerifiedPublisherOnly = true
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     create = var.timeouts.create
@@ -126,7 +126,7 @@ resource "msgraph_resource" "permission_grant_condition_set_2" {
     id = "id"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     create = var.timeouts.create
@@ -156,7 +156,7 @@ resource "msgraph_resource" "permission_grant_condition_set_3" {
     id = "id"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     create = var.timeouts.create
@@ -186,7 +186,7 @@ resource "msgraph_resource" "permission_grant_condition_set_4" {
     id = "id"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     create = var.timeouts.create
@@ -216,7 +216,7 @@ resource "msgraph_resource" "permission_grant_condition_set_5" {
     id = "id"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     create = var.timeouts.create
@@ -246,7 +246,7 @@ resource "msgraph_resource" "permission_grant_condition_set_6" {
     id = "id"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     create = var.timeouts.create
@@ -276,7 +276,7 @@ resource "msgraph_resource" "permission_grant_condition_set_7" {
     id = "id"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     create = var.timeouts.create
@@ -306,7 +306,7 @@ resource "msgraph_resource" "permission_grant_condition_set_8" {
     id = "id"
   }
 
-  retry = var.retry_error_message_regex == null ? null : { error_message_regex = var.retry_error_message_regex }
+  retry = local.retry
 
   timeouts {
     create = var.timeouts.create

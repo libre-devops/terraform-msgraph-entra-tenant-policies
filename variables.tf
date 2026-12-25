@@ -325,8 +325,10 @@ DESC
 
 variable "retry_error_message_regex" {
   description = <<DESC
-Regular expressions matched against Graph error messages to retry on, beyond the transient errors
-(408, 429 and 5xx) the provider always retries. Null retries only those.
+Regular expressions for errors from Graph to retry on, beyond the ones the provider always retries
+(408, 429 and 5xx). Null or an empty list retries only those. Each is looked for in the status, the
+error code and the message of an answer that failed, such as "does not exist". One that fits a 404
+makes a refresh of something deleted outside Terraform wait until the read timeout.
 DESC
   type        = list(string)
   default     = null
